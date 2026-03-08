@@ -1,54 +1,44 @@
-<!-- Use this file to provide workspace-specific custom instructions to Copilot. For more details, visit https://code.visualstudio.com/docs/copilot/copilot-customization#_use-a-githubcopilotinstructionsmd-file -->
-- [ ] Verify that the copilot-instructions.md file in the .github directory is created.
+# Device Monitor Pro - Copilot Instructions
 
-- [x] Clarify Project Requirements
-	<!-- Ask for project type, language, and frameworks if not specified. Skip if already provided. -->
+## Project Overview
+Device Monitor Pro is a Windows desktop application for real-time USB/HID device monitoring with a 6-stage USB Security Gateway pipeline.
 
-- [ ] Scaffold the Project
-	<!--
-	Ensure that the previous step has been marked as completed.
-	Call project setup tool with projectType parameter.
-	Run scaffolding command to create project files and folders.
-	Use '.' as the working directory.
-	If no appropriate projectType is available, search documentation using available tools.
-	Otherwise, create the project structure manually using available file creation tools.
-	-->
+## Tech Stack
+- **Language**: Python 3.8+
+- **UI Framework**: CustomTkinter (dark theme)
+- **Device Detection**: WMI, pywin32
+- **Threat Analysis**: Entropy analysis, PE inspection, VirusTotal API
+- **Build**: PyInstaller (single-file .exe), Inno Setup (installer)
 
-- [x] Customize the Project
-	<!--
-	Verify that all previous steps have been completed successfully and you have marked the step as completed.
-	Develop a plan to modify codebase according to user requirements.
-	Apply modifications using appropriate tools and user-provided references.
-	Skip this step for "Hello World" projects.
-	-->
+## Project Structure
+- `src/gui.py` - Main GUI with 6 views (Dashboard, Activity Log, Custom Scan, Sandbox, Security Gateway, User Profile)
+- `src/device_manager.py` - WMI device detection
+- `src/threat_analyzer.py` - File threat analysis engine (entropy, PE, VirusTotal, autorun detection)
+- `src/access_controller.py` - USB access control, quarantine, and report generation
+- `src/usb_interceptor.py` - USB drive insertion monitoring with callbacks
+- `src/navigation.py` - Sidebar navigation component
+- `src/sandbox.py` - Sandbox TCP communication channel
+- `src/usb_analytics.py` - USB drive file analytics
+- `src/system_activity_log.py` - Activity tracking and logging
+- `src/user_profile.py` - User profile management with security credentials
+- `src/theme.py` - UI theme constants and styling
+- `run_dashboard.py` - Application launcher
 
-- [ ] Install Required Extensions
-	<!-- ONLY install extensions provided mentioned in the get_project_setup_info. Skip this step otherwise and mark as completed. -->
+## Key Features
+- 6-stage USB Security Gateway: Port Lockdown → AI Sandbox Analysis → Threat Classification → User Decision → Key Verification → Controlled Access
+- Real-time device monitoring with auto-refresh
+- File quarantine system (`quarantine/` directory)
+- JSON scan reports (`reports/` directory)
+- USB port enable/disable via Windows registry (USBSTOR)
 
-- [ ] Compile the Project
-	<!--
-	Verify that all previous steps have been completed.
-	Install any missing dependencies.
-	Run diagnostics and resolve any issues.
-	Check for markdown files in project folder for relevant instructions on how to do this.
-	-->
+## Build Commands
+- Run: `python run_dashboard.py`
+- Build exe: `build.bat` or `python -m PyInstaller DeviceMonitorPro.spec`
+- Install deps: `pip install -r requirements.txt`
 
-- [ ] Create and Run Task
-	<!--
-	Verify that all previous steps have been completed.
-	Check https://code.visualstudio.com/docs/debugtest/tasks to determine if the project needs a task. If so, use the create_and_run_task to create and launch a task based on package.json, README.md, and project structure.
-	Skip this step otherwise.
-	 -->
+## Conventions
+- Use type hints throughout
+- Use logging module (not print)
+- Background operations in threads to keep UI responsive
+- All new modules go in `src/`
 
-- [ ] Launch the Project
-	<!--
-	Verify that all previous steps have been completed.
-	Prompt user for debug mode, launch only if confirmed.
-	 -->
-
-- [ ] Ensure Documentation is Complete
-	<!--
-	Verify that all previous steps have been completed.
-	Verify that README.md and the copilot-instructions.md file in the .github directory exists and contains current project information.
-	Clean up the copilot-instructions.md file in the .github directory by removing all HTML comments.
-	 -->

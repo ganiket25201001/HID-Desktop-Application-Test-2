@@ -5,6 +5,7 @@ Provides a sleek dark-themed interface with enhanced visuals.
 import customtkinter as ctk
 from tkinter import ttk, messagebox, filedialog
 import threading
+import logging
 from typing import Dict, Optional, List, Any, Union
 import datetime
 from src.device_manager import DeviceManager
@@ -14,10 +15,18 @@ from src.theme import Theme
 from src.navigation import NavigationSidebar
 from src.sandbox import SandboxManager
 from src.usb_interceptor import USBInterceptor
+from src.threat_analyzer import ThreatAnalyzer, classify_verdict, RISKY_EXTENSIONS
+from src.access_controller import (
+    apply_decision, save_report, get_saved_reports,
+    get_usb_storage_status, quarantine_files,
+    QUARANTINE_DIR, REPORT_DIR
+)
 
 # Set CustomTkinter appearance
 ctk.set_appearance_mode("Dark")
 ctk.set_default_color_theme("blue")
+
+logger = logging.getLogger(__name__)
 
 
 class DashboardApp(ctk.CTk):
@@ -36,6 +45,9 @@ class DashboardApp(ctk.CTk):
         self.activity_log = ActivityLog()
         self.sandbox_manager = SandboxManager()
         self.usb_interceptor = None
+        self.threat_analyzer = ThreatAnalyzer()
+        self.gateway_scan_results = None  # Last scan results for gateway view
+        self.gateway_scan_summary = None  # Last scan summary
         
         # State variables
         self.current_devices: Dict = {}
@@ -73,7 +85,8 @@ class DashboardApp(ctk.CTk):
                 "activity": self.show_activity_log,
                 "profile": self.show_profile,
                 "scan": self.show_custom_scan,
-                "sandbox": self.show_sandbox
+                "sandbox": self.show_sandbox,
+                "gateway": self.show_security_gateway
             }
         )
 
@@ -1894,3 +1907,561 @@ class DashboardApp(ctk.CTk):
             font=ctk.CTkFont(size=11),
             anchor="e"
         ).pack(expand=True)
+
+    # ========================== SECURITY GATEWAY VIEW ==========================
+
+    def show_security_gateway(self):
+        """Display the USB Security Gateway — 6-stage threat analysis pipeline."""
+        if self.current_view == "gateway":
+            return
+
+        self._clear_content()
+        self.current_view = "gateway"
+
+        if hasattr(self, 'sidebar') and isinstance(self.sidebar, NavigationSidebar):
+            self.sidebar.update_selection("gateway")
+
+        self.activity_log.log_activity(ActivityType.REFRESH_TRIGGERED, "Accessed Security Gateway", "System")
+
+        # Header with pipeline indicator
+        header_frame = ctk.CTkFrame(self.main_container, fg_color="transparent")
+        header_frame.pack(fill="x", pady=(0, 10))
+
+        ctk.CTkLabel(header_frame, text="🛡️", font=ctk.CTkFont(size=28)).pack(side="left", padx=(0, 10))
+        ctk.CTkLabel(
+            header_frame,
+            text="USB Security Gateway",
+            font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=24, weight="bold")
+        ).pack(side="left")
+
+        # USB storage status
+        usb_status = get_usb_storage_status()
+        status_color = Theme.SUCCESS if usb_status == "Enabled" else Theme.ERROR if usb_status == "Disabled" else "gray"
+        self.gw_usb_status_label = ctk.CTkLabel(
+            header_frame,
+            text=f"USB Storage: {usb_status}",
+            font=ctk.CTkFont(size=13, weight="bold"),
+            text_color=status_color
+        )
+        self.gw_usb_status_label.pack(side="right", padx=20)
+
+        # Pipeline Visualization (6 stages)
+        pipeline_frame = ctk.CTkFrame(self.main_container, fg_color=("#1a1a1a", "#0d1117"), corner_radius=10)
+        pipeline_frame.pack(fill="x", pady=(0, 12), ipady=8)
+
+        ctk.CTkLabel(
+            pipeline_frame,
+            text="// SECURITY PIPELINE",
+            font=ctk.CTkFont(family="Consolas", size=10),
+            text_color="gray"
+        ).pack(anchor="w", padx=15, pady=(8, 4))
+
+        pipe_container = ctk.CTkFrame(pipeline_frame, fg_color="transparent")
+        pipe_container.pack(fill="x", padx=15, pady=(0, 8))
+
+        stages = [
+            ("01", "Port\nLockdown", "#3B8ED0"),
+            ("02", "AI Sandbox\nAnalysis", "#00d4ff"),
+            ("03", "Threat\nReport", "#F39C12"),
+            ("04", "User\nDecision", "#9B59B6"),
+            ("05", "Key\nVerify", "#E67E22"),
+            ("06", "Controlled\nAccess", "#27AE60")
+        ]
+
+        self.gw_pipeline_labels = {}
+        for i, (num, name, color) in enumerate(stages):
+            pipe_container.grid_columnconfigure(i, weight=1)
+            stage_frame = ctk.CTkFrame(pipe_container, fg_color=("#2B2B2B", "#111820"),
+                                       corner_radius=6, border_width=1, border_color=("#3B3B3B", "#1e2d3d"))
+            stage_frame.grid(row=0, column=i, padx=3, sticky="nsew")
+
+            ctk.CTkLabel(
+                stage_frame, text=num,
+                font=ctk.CTkFont(family="Consolas", size=9),
+                text_color=color
+            ).pack(pady=(6, 0))
+
+            lbl = ctk.CTkLabel(
+                stage_frame, text=name,
+                font=ctk.CTkFont(size=10, weight="bold"),
+                text_color="white"
+            )
+            lbl.pack(pady=(2, 6))
+            self.gw_pipeline_labels[num] = (stage_frame, color)
+
+        # Stats Row
+        gw_stats_frame = ctk.CTkFrame(self.main_container, fg_color="transparent")
+        gw_stats_frame.pack(fill="x", pady=(0, 12))
+
+        self.gw_stats = {
+            "scanned": self._create_stat_card(gw_stats_frame, "Files Scanned", "0", "📂", 0, "#3B8ED0"),
+            "safe": self._create_stat_card(gw_stats_frame, "Safe", "0", "🟢", 1, "#27AE60"),
+            "suspicious": self._create_stat_card(gw_stats_frame, "Suspicious", "0", "🟡", 2, "#F39C12"),
+            "dangerous": self._create_stat_card(gw_stats_frame, "Dangerous", "0", "🔴", 3, "#E74C3C"),
+        }
+
+        # Scan Controls
+        controls_frame = ctk.CTkFrame(self.main_container, fg_color=Theme.SECONDARY, corner_radius=10)
+        controls_frame.pack(fill="x", pady=(0, 12), ipady=8)
+
+        controls_inner = ctk.CTkFrame(controls_frame, fg_color="transparent")
+        controls_inner.pack(pady=10)
+
+        ctk.CTkLabel(controls_inner, text="Target Drive:", font=ctk.CTkFont(size=13)).pack(side="left", padx=(10, 5))
+
+        self.gw_drive_combo = ctk.CTkComboBox(
+            controls_inner, width=300,
+            values=["Scanning for drives..."],
+        )
+        self.gw_drive_combo.pack(side="left", padx=5)
+
+        ctk.CTkButton(
+            controls_inner, text="🔄", width=40,
+            command=self._gw_populate_drives,
+            fg_color=Theme.SECONDARY, hover_color=Theme.SECONDARY_Hover
+        ).pack(side="left", padx=3)
+
+        self.gw_scan_btn = ctk.CTkButton(
+            controls_inner, text="🔍 Scan & Analyze",
+            command=self._gw_start_scan,
+            width=160,
+            font=ctk.CTkFont(weight="bold"),
+            fg_color="#00d4ff", hover_color="#0099cc",
+            text_color="black"
+        )
+        self.gw_scan_btn.pack(side="left", padx=(15, 5))
+
+        # Progress bar (hidden initially)
+        self.gw_progress_frame = ctk.CTkFrame(self.main_container, fg_color="transparent", height=30)
+        self.gw_progress_frame.pack(fill="x", pady=(0, 5))
+        self.gw_progress_frame.pack_propagate(False)
+
+        self.gw_progress_bar = ctk.CTkProgressBar(self.gw_progress_frame, height=6)
+        self.gw_progress_bar.pack(fill="x", padx=10, pady=(0, 2))
+        self.gw_progress_bar.set(0)
+
+        self.gw_progress_label = ctk.CTkLabel(
+            self.gw_progress_frame, text="",
+            font=ctk.CTkFont(family="Consolas", size=10), text_color="gray"
+        )
+        self.gw_progress_label.pack(anchor="w", padx=10)
+
+        # Results Area (scrollable)
+        self.gw_results_scroll = ctk.CTkScrollableFrame(self.main_container, fg_color="transparent")
+        self.gw_results_scroll.pack(fill="both", expand=True)
+
+        # If we have previous results, show them
+        if self.gateway_scan_results and self.gateway_scan_summary:
+            self._gw_display_results(self.gateway_scan_results, self.gateway_scan_summary)
+        else:
+            self._gw_show_welcome()
+
+        # Populate drives
+        self.after(100, self._gw_populate_drives)
+
+    def _gw_show_welcome(self):
+        """Show welcome/instructions in the gateway results area."""
+        for w in self.gw_results_scroll.winfo_children():
+            w.destroy()
+
+        welcome_frame = ctk.CTkFrame(self.gw_results_scroll, fg_color=("#1a1a1a", "#0d1117"), corner_radius=12)
+        welcome_frame.pack(fill="x", padx=10, pady=20)
+
+        ctk.CTkLabel(
+            welcome_frame, text="🛡️ USB Security Gateway",
+            font=ctk.CTkFont(size=20, weight="bold"), text_color="#00d4ff"
+        ).pack(pady=(20, 5))
+
+        ctk.CTkLabel(
+            welcome_frame,
+            text="Select a USB drive and click 'Scan & Analyze' to run the\n"
+                 "6-stage security pipeline: Port Lockdown → AI Analysis →\n"
+                 "Threat Classification → User Decision → Key Verify → Controlled Access",
+            font=ctk.CTkFont(size=13), text_color="gray", justify="center"
+        ).pack(pady=(5, 15))
+
+        # Show recent reports if any
+        reports = get_saved_reports()
+        if reports:
+            ctk.CTkLabel(
+                welcome_frame, text="📋 Recent Scan Reports",
+                font=ctk.CTkFont(size=14, weight="bold")
+            ).pack(pady=(15, 5))
+
+            for report in reports[:5]:
+                ts = report.get("timestamp", "Unknown")
+                decision = report.get("decision", "N/A")
+                overall = report.get("summary", {}).get("overall", "N/A")
+                total = report.get("summary", {}).get("total", 0)
+                colors = {"SAFE": "#27AE60", "SUSPICIOUS": "#F39C12", "DANGEROUS": "#E74C3C"}
+
+                report_row = ctk.CTkFrame(welcome_frame, fg_color=("#2B2B2B", "#1a1a2e"), corner_radius=6)
+                report_row.pack(fill="x", padx=15, pady=3)
+
+                ctk.CTkLabel(
+                    report_row, text=f"📄 {ts}  |  {total} files  |  {overall}  |  Decision: {decision}",
+                    font=ctk.CTkFont(family="Consolas", size=11),
+                    text_color=colors.get(overall, "gray")
+                ).pack(padx=10, pady=6, anchor="w")
+
+            ctk.CTkFrame(welcome_frame, height=10, fg_color="transparent").pack()
+
+    def _gw_populate_drives(self):
+        """Populate the drive dropdown with available USB/removable drives."""
+        try:
+            devices = self.dm.get_all_devices()
+            drive_options = []
+
+            for d in devices:
+                if d.get('category') == 'Storage' and d.get('mount_point') and d.get('mount_point') != 'N/A':
+                    is_usb = 'USB' in str(d.get('interface_type', '')).upper()
+                    label = f"{d['mount_point']} - {d['name']}"
+                    if is_usb:
+                        label += " (USB)"
+                    else:
+                        label += f" ({d.get('interface_type', 'Unknown')})"
+                    drive_options.append(label)
+
+            if not drive_options:
+                drive_options = ["No Removable Drives Found"]
+
+            self.gw_drive_combo.configure(values=drive_options)
+            self.gw_drive_combo.set(drive_options[0])
+        except Exception as e:
+            logger.error(f"Error populating drives: {e}")
+            self.gw_drive_combo.configure(values=["Error scanning drives"])
+
+    def _gw_start_scan(self):
+        """Launch the 6-stage security scan pipeline."""
+        selection = self.gw_drive_combo.get()
+        if not selection or selection in ("No Removable Drives Found", "Scanning for drives...", "Error scanning drives"):
+            messagebox.showwarning("No Drive Selected", "Please select a valid drive to scan.")
+            return
+
+        # Extract drive path
+        path = selection
+        if " - " in selection:
+            parts = selection.split(" - ")
+            if len(parts) > 0 and len(parts[0]) == 2 and parts[0][1] == ':':
+                path = parts[0] + "\\"
+
+        # Disable scan button during scan
+        self.gw_scan_btn.configure(state="disabled", text="⏳ Scanning...")
+        self.gw_progress_bar.set(0)
+        self.gw_progress_label.configure(text="Initializing scan pipeline...")
+
+        # Clear results
+        for w in self.gw_results_scroll.winfo_children():
+            w.destroy()
+
+        # Run scan in background thread
+        threading.Thread(target=self._gw_scan_thread, args=(path,), daemon=True).start()
+
+    def _gw_scan_thread(self, drive_path: str):
+        """Background thread running the full 6-stage scan pipeline."""
+        try:
+            # Stage 1: Port Lockdown notification
+            self.after(0, lambda: self._gw_update_progress(0.05, "Stage 1: USB Port Lockdown check..."))
+            usb_status = get_usb_storage_status()
+
+            # Stage 2 & 3: Threat Analysis + Classification
+            self.after(0, lambda: self._gw_update_progress(0.1, "Stage 2: Collecting and analyzing files..."))
+
+            def progress_cb(current, total, filename):
+                pct = 0.1 + (0.7 * current / max(total, 1))
+                self.after(0, lambda c=current, t=total, f=filename:
+                    self._gw_update_progress(pct, f"Analyzing ({c}/{t}): {f}"))
+
+            results, summary = self.threat_analyzer.run_full_scan(drive_path, progress_callback=progress_cb)
+
+            # Store results
+            self.gateway_scan_results = results
+            self.gateway_scan_summary = summary
+
+            self.after(0, lambda: self._gw_update_progress(0.85, "Stage 3: Threat classification complete."))
+
+            # Display results on main thread (Stage 4: User Decision)
+            self.after(0, lambda: self._gw_update_progress(0.95, "Stage 4: Presenting results for review..."))
+            self.after(100, lambda: self._gw_scan_complete(results, summary, drive_path))
+
+        except Exception as e:
+            logger.error(f"Gateway scan error: {e}")
+            self.after(0, lambda: self._gw_scan_error(str(e)))
+
+    def _gw_update_progress(self, value: float, text: str):
+        """Update progress bar and label."""
+        if self.current_view != "gateway":
+            return
+        try:
+            self.gw_progress_bar.set(value)
+            self.gw_progress_label.configure(text=text)
+        except Exception:
+            pass
+
+    def _gw_scan_error(self, error_msg: str):
+        """Handle scan error."""
+        self.gw_scan_btn.configure(state="normal", text="🔍 Scan & Analyze")
+        self.gw_progress_label.configure(text=f"Error: {error_msg}")
+        messagebox.showerror("Scan Error", f"Security scan failed:\n{error_msg}")
+
+    def _gw_scan_complete(self, results, summary, drive_path):
+        """Called when scan completes — show results and decision buttons."""
+        self.gw_scan_btn.configure(state="normal", text="🔍 Scan & Analyze")
+        self.gw_progress_bar.set(1.0)
+        self.gw_progress_label.configure(text=f"Scan complete — {summary['total']} files analyzed")
+
+        # Update stats
+        self.gw_stats["scanned"].set(str(summary["total"]))
+        self.gw_stats["safe"].set(str(summary["counts"]["SAFE"]))
+        self.gw_stats["suspicious"].set(str(summary["counts"]["SUSPICIOUS"]))
+        self.gw_stats["dangerous"].set(str(summary["counts"]["DANGEROUS"]))
+
+        # Store drive_path for decision
+        self._gw_current_drive = drive_path
+
+        # Log activity
+        self.activity_log.log_activity(
+            ActivityType.REFRESH_TRIGGERED,
+            f"Security scan: {summary['total']} files, {summary['overall']} verdict on {drive_path}",
+            "Security Gateway"
+        )
+
+        # Display results
+        self._gw_display_results(results, summary)
+
+    def _gw_display_results(self, results, summary):
+        """Render scan results, file list, and decision buttons."""
+        for w in self.gw_results_scroll.winfo_children():
+            w.destroy()
+
+        overall = summary["overall"]
+        colors = {"SAFE": "#27AE60", "SUSPICIOUS": "#F39C12", "DANGEROUS": "#E74C3C"}
+        icons = {"SAFE": "✅", "SUSPICIOUS": "⚠️", "DANGEROUS": "🚨"}
+        color = colors.get(overall, "gray")
+
+        # Overall verdict banner
+        banner = ctk.CTkFrame(self.gw_results_scroll, fg_color=color, corner_radius=10, height=60)
+        banner.pack(fill="x", padx=10, pady=(5, 10))
+        banner.pack_propagate(False)
+
+        ctk.CTkLabel(
+            banner,
+            text=f"{icons.get(overall, '')}  SCAN COMPLETE — OVERALL VERDICT: {overall}  "
+                 f"(Max Score: {summary['max_score']}/100)",
+            font=ctk.CTkFont(size=16, weight="bold"),
+            text_color="white"
+        ).pack(expand=True)
+
+        # Summary counts row
+        counts_frame = ctk.CTkFrame(self.gw_results_scroll, fg_color="transparent")
+        counts_frame.pack(fill="x", padx=10, pady=(0, 8))
+
+        for label, val, col in [
+            (f"🟢 Safe: {summary['counts']['SAFE']}", summary['counts']['SAFE'], "#27AE60"),
+            (f"🟡 Suspicious: {summary['counts']['SUSPICIOUS']}", summary['counts']['SUSPICIOUS'], "#F39C12"),
+            (f"🔴 Dangerous: {summary['counts']['DANGEROUS']}", summary['counts']['DANGEROUS'], "#E74C3C"),
+        ]:
+            ctk.CTkLabel(
+                counts_frame, text=label,
+                font=ctk.CTkFont(size=13, weight="bold"), text_color=col
+            ).pack(side="left", padx=20)
+
+        # File results table
+        file_list_frame = ctk.CTkFrame(self.gw_results_scroll, fg_color=Theme.SECONDARY, corner_radius=10)
+        file_list_frame.pack(fill="x", padx=10, pady=(0, 10))
+
+        ctk.CTkLabel(
+            file_list_frame, text="📋 File Analysis Results",
+            font=ctk.CTkFont(size=14, weight="bold")
+        ).pack(padx=15, pady=(10, 5), anchor="w")
+
+        # Treeview for file list
+        tree_container = ctk.CTkFrame(file_list_frame, fg_color="transparent")
+        tree_container.pack(fill="x", padx=10, pady=(0, 10))
+
+        style = ttk.Style()
+        style.configure("Gateway.Treeview",
+                       background="#1a1a2e",
+                       foreground="white",
+                       fieldbackground="#1a1a2e",
+                       borderwidth=0,
+                       rowheight=28,
+                       font=(Theme.FONT_FAMILY, 10))
+        style.map("Gateway.Treeview",
+                  background=[('selected', '#00d4ff')],
+                  foreground=[('selected', 'black')])
+        style.configure("Gateway.Treeview.Heading",
+                       background="#111820",
+                       foreground="#00d4ff",
+                       borderwidth=0,
+                       font=(Theme.FONT_FAMILY, 10, 'bold'))
+
+        tree = ttk.Treeview(
+            tree_container,
+            columns=("file", "ext", "size", "verdict", "score", "flags"),
+            show="headings",
+            height=min(len(results), 12),
+            style="Gateway.Treeview"
+        )
+        tree.heading("file", text="File Name")
+        tree.heading("ext", text="Type")
+        tree.heading("size", text="Size")
+        tree.heading("verdict", text="Verdict")
+        tree.heading("score", text="Score")
+        tree.heading("flags", text="Flags")
+        tree.column("file", width=220)
+        tree.column("ext", width=60)
+        tree.column("size", width=80)
+        tree.column("verdict", width=100)
+        tree.column("score", width=60)
+        tree.column("flags", width=300)
+
+        for r in results:
+            size_str = self._format_file_size(r["file"]["size"])
+            flags_str = "; ".join(r["flags"]) if r["flags"] else "None"
+            tree.insert("", "end", values=(
+                r["file"]["name"],
+                r["file"]["ext"],
+                size_str,
+                f"{r['icon']} {r['verdict']}",
+                f"{r['score']}/100",
+                flags_str
+            ))
+
+        tree.pack(fill="x")
+
+        # Decision Buttons (Stage 4 & 5 & 6)
+        decision_frame = ctk.CTkFrame(self.gw_results_scroll, fg_color=Theme.SECONDARY, corner_radius=10)
+        decision_frame.pack(fill="x", padx=10, pady=(0, 10))
+
+        ctk.CTkLabel(
+            decision_frame, text="🎯 Security Decision — Stage 4",
+            font=ctk.CTkFont(size=14, weight="bold")
+        ).pack(pady=(10, 5))
+
+        ctk.CTkLabel(
+            decision_frame,
+            text="Choose how to handle this device. Security key verification (Stage 5) will be required.",
+            font=ctk.CTkFont(size=11), text_color="gray"
+        ).pack(pady=(0, 10))
+
+        btn_container = ctk.CTkFrame(decision_frame, fg_color="transparent")
+        btn_container.pack(pady=(0, 15))
+
+        ctk.CTkButton(
+            btn_container, text="✅ Allow Safe Files",
+            fg_color="#27ae60", hover_color="#2ecc71",
+            command=lambda: self._gw_make_decision("ALLOW"),
+            width=190, height=40,
+            font=ctk.CTkFont(size=13, weight="bold")
+        ).pack(side="left", padx=8)
+
+        ctk.CTkButton(
+            btn_container, text="⚠ Quarantine Threats",
+            fg_color="#e67e22", hover_color="#f39c12",
+            command=lambda: self._gw_make_decision("MANAGE"),
+            width=190, height=40,
+            font=ctk.CTkFont(size=13, weight="bold")
+        ).pack(side="left", padx=8)
+
+        ctk.CTkButton(
+            btn_container, text="🚫 Block Device",
+            fg_color="#c0392b", hover_color="#e74c3c",
+            command=lambda: self._gw_make_decision("BLOCK"),
+            width=190, height=40,
+            font=ctk.CTkFont(size=13, weight="bold")
+        ).pack(side="left", padx=8)
+
+    def _gw_make_decision(self, decision: str):
+        """Handle the user's security decision — Stage 5 (key verify) + Stage 6 (apply)."""
+        # Stage 5: Security Key Verification
+        if not self._gw_verify_security_key():
+            messagebox.showerror(
+                "🔐 Verification Failed",
+                "Security key verification failed.\nDevice will remain in current state."
+            )
+            self.activity_log.log_activity(
+                ActivityType.SETTINGS_CHANGED,
+                "Security key verification FAILED for gateway decision",
+                "Security Gateway"
+            )
+            return
+
+        # Stage 6: Apply decision
+        if not self.gateway_scan_results or not self.gateway_scan_summary:
+            messagebox.showwarning("No Scan Data", "Please run a scan first.")
+            return
+
+        drive_path = getattr(self, '_gw_current_drive', 'Unknown')
+        device_info = {
+            "drive": drive_path,
+            "name": drive_path,
+            "scan_time": datetime.datetime.now().isoformat()
+        }
+
+        report = apply_decision(device_info, decision, self.gateway_scan_results, self.gateway_scan_summary)
+
+        # Update USB status display
+        usb_status = get_usb_storage_status()
+        status_color = Theme.SUCCESS if usb_status == "Enabled" else Theme.ERROR if usb_status == "Disabled" else "gray"
+        try:
+            self.gw_usb_status_label.configure(text=f"USB Storage: {usb_status}", text_color=status_color)
+        except Exception:
+            pass
+
+        # Log the decision
+        self.activity_log.log_activity(
+            ActivityType.SETTINGS_CHANGED,
+            f"Security decision: {decision} for {drive_path}. Actions: {', '.join(report.get('actions', []))}",
+            "Security Gateway"
+        )
+
+        # Show confirmation
+        action_text = "\n".join(f"• {a}" for a in report.get("actions", []))
+        icons = {"ALLOW": "✅", "MANAGE": "⚠️", "BLOCK": "🚫"}
+
+        messagebox.showinfo(
+            f"{icons.get(decision, '')} Decision Applied: {decision}",
+            f"Decision: {decision}\n\nActions taken:\n{action_text}\n\n"
+            f"Report saved: {report.get('report_path', 'N/A')}"
+        )
+
+    def _gw_verify_security_key(self) -> bool:
+        """Stage 5: Prompt user for security key and verify against stored hash."""
+        import hashlib
+
+        dialog = ctk.CTkInputDialog(
+            text="Enter your security key to authorize this action:",
+            title="🔐 Security Key Verification"
+        )
+        entered = dialog.get_input()
+
+        if not entered:
+            return False
+
+        # Verify against stored security key
+        stored_key = self.user_profile.security_key
+        entered_hash = hashlib.sha256(entered.encode()).hexdigest()
+        stored_hash = hashlib.sha256(stored_key.encode()).hexdigest()
+
+        # Allow either exact match or hash match
+        if entered == stored_key or entered_hash == stored_hash:
+            self.activity_log.log_activity(
+                ActivityType.PROFILE_UPDATED,
+                "Security key verified successfully",
+                "Security Gateway"
+            )
+            return True
+
+        return False
+
+    def _format_file_size(self, size_bytes: int) -> str:
+        """Format file size to human-readable string."""
+        if size_bytes < 1024:
+            return f"{size_bytes} B"
+        elif size_bytes < 1024 * 1024:
+            return f"{size_bytes / 1024:.1f} KB"
+        elif size_bytes < 1024 * 1024 * 1024:
+            return f"{size_bytes / (1024 * 1024):.1f} MB"
+        else:
+            return f"{size_bytes / (1024 * 1024 * 1024):.2f} GB"

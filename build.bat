@@ -43,6 +43,10 @@ REM Build the executable with proper customtkinter support
     --hidden-import=wmi ^
     --hidden-import=pythoncom ^
     --hidden-import=win32com.client ^
+    --hidden-import=requests ^
+    --hidden-import=pefile ^
+    --hidden-import=src.threat_analyzer ^
+    --hidden-import=src.access_controller ^
     --noupx ^
     --clean ^
     run_dashboard.py

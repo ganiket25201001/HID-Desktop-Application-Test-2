@@ -69,7 +69,21 @@ A modern, professional Python desktop application with a sleek dark-themed UI fo
 - **Custom Scanning** - Browse and scan any specific folder on your system
 - **Threaded Scanning** - Non-blocking background scanning for large drives
 
-### **�🛡️ Technical Excellence**
+### **🛡️ USB Security Gateway** (NEW!)
+- **6-Stage Security Pipeline** - Port Lockdown → AI Sandbox Analysis → Threat Classification → User Decision → Key Verification → Controlled Access
+- **Automated Threat Scanning** - Scan USB drives for malicious files with entropy analysis, PE header inspection, and signature detection
+- **Threat Classification** - Files categorized as SAFE, SUSPICIOUS, or DANGEROUS with color-coded results
+- **VirusTotal Integration** - Optional hash lookup against VirusTotal database for known malware
+- **Autorun Detection** - Flags autorun.inf and suspicious startup scripts
+- **Double Extension Detection** - Identifies files with deceptive names (e.g., document.pdf.exe)
+- **User Decision System** - Allow, Quarantine, or Block devices based on scan results
+- **Security Key Verification** - Require security key confirmation before allowing risky devices
+- **File Quarantine** - Isolate suspicious files to a secure quarantine directory
+- **USB Port Control** - Enable/disable USB storage access via Windows registry (admin required)
+- **Scan Reports** - Auto-generated JSON reports saved to the reports/ directory
+- **Real-time Progress** - Visual progress bar and stage indicators during scanning
+
+### **⚙️ Technical Excellence**
 - Type hints throughout codebase
 - Comprehensive error handling with logging
 - Background threading for non-blocking UI
@@ -88,7 +102,7 @@ A modern, professional Python desktop application with a sleek dark-themed UI fo
 
 - **Windows 10/11** (WMI dependency)
 - **Python 3.8+**
-- **Dependencies:** `wmi`, `pywin32`, `psutil`, `customtkinter`, `pyinstaller`
+- **Dependencies:** `wmi`, `pywin32`, `psutil`, `customtkinter`, `pyinstaller`, `requests`, `pefile`
 
 ## 🚀 Quick Start
 
@@ -187,18 +201,25 @@ HID-Desktop-Application-Test-1/
 ├── src/
 │   ├── __init__.py
 │   ├── main.py                  # Application entry point
-│   ├── gui.py                   # Modern CustomTkinter UI (3 views)
+│   ├── gui.py                   # Modern CustomTkinter UI (6 views)
 │   ├── device_manager.py        # WMI device detection
+│   ├── navigation.py            # Sidebar navigation component
+│   ├── theme.py                 # UI theme and styling
 │   ├── user_profile.py          # Enhanced user profile with security
-│   └── system_activity_log.py   # Activity tracking & logging (NEW!)
+│   ├── system_activity_log.py   # Activity tracking & logging
+│   ├── usb_analytics.py         # USB drive file analytics
+│   ├── usb_interceptor.py       # USB drive insertion monitoring
+│   ├── sandbox.py               # Sandbox communication channel
+│   ├── threat_analyzer.py       # File threat analysis engine (NEW!)
+│   └── access_controller.py     # USB access control & quarantine (NEW!)
+├── quarantine/                  # Quarantined suspicious files (NEW!)
+├── reports/                     # Security scan reports (NEW!)
 ├── run_dashboard.py             # Launcher script
 ├── build.bat                    # Build executable & installer (auto-cleanup)
-├── create_shortcuts.py          # Create desktop & Start Menu shortcuts
 ├── installer_script.iss         # Inno Setup installer configuration
-├── app_icon.ico                 # Application icon
 ├── requirements.txt             # Python dependencies
-├── user_profile.json            # User data (auto-generated, git-ignored)
-├── system_activity.json         # Activity log data (auto-generated, git-ignored)
+├── user_profile.json            # User data (auto-generated)
+├── system_activity.json         # Activity log data (auto-generated)
 └── README.md
 ```
 
@@ -206,9 +227,10 @@ HID-Desktop-Application-Test-1/
 
 - **UI Framework**: [CustomTkinter](https://github.com/TomSchimansky/CustomTkinter) - Modern dark-themed widgets
 - **Device Detection**: Windows Management Instrumentation (WMI)
+- **Threat Analysis**: Entropy analysis, PE header inspection, VirusTotal API
 - **Threading**: Python threading for non-blocking operations
 - **Logging**: Built-in Python logging module
-- **Data Storage**: JSON for user profiles
+- **Data Storage**: JSON for user profiles and scan reports
 - **Build Tool**: PyInstaller for standalone executables
 - **Installer**: Inno Setup for professional Windows installer
 

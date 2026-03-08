@@ -102,6 +102,20 @@ class NavigationSidebar(ctk.CTkFrame):
         )
         self.sandbox_btn.grid(row=4, column=0, padx=20, pady=8, sticky="ew")
 
+        # Security Gateway Button
+        self.gateway_btn = ctk.CTkButton(
+            self,
+            text="🛡️ Security Gateway",
+            command=self.callbacks.get("gateway"),
+            fg_color="transparent",
+            anchor="w",
+            height=45,
+            font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=14),
+            corner_radius=8,
+            hover_color=(Theme.SECONDARY, "#1F1F1F")
+        )
+        self.gateway_btn.grid(row=5, column=0, padx=20, pady=8, sticky="ew")
+
         # Profile Button
         self.profile_btn = ctk.CTkButton(
             self,
@@ -114,7 +128,7 @@ class NavigationSidebar(ctk.CTkFrame):
             corner_radius=8,
             hover_color=(Theme.SECONDARY, "#1F1F1F")
         )
-        self.profile_btn.grid(row=5, column=0, padx=20, pady=8, sticky="ew")
+        self.profile_btn.grid(row=6, column=0, padx=20, pady=8, sticky="ew")
 
     def _setup_divider(self) -> None:
         """Setup visual divider."""
@@ -158,6 +172,8 @@ class NavigationSidebar(ctk.CTkFrame):
             self.scan_btn.configure(**common_style)
         if hasattr(self, 'sandbox_btn'):
             self.sandbox_btn.configure(**common_style)
+        if hasattr(self, 'gateway_btn'):
+            self.gateway_btn.configure(**common_style)
         
         # Highlight active
         active_style = {
@@ -180,6 +196,9 @@ class NavigationSidebar(ctk.CTkFrame):
         elif view_name == "sandbox":
             self.sandbox_btn.configure(**active_style)
             self.sandbox_btn.configure(text="🔒 Sandbox")
+        elif view_name == "gateway":
+            self.gateway_btn.configure(**active_style)
+            self.gateway_btn.configure(text="🛡️ Security Gateway")
 
     def update_user_name(self, name: str) -> None:
         """Update displayed user name."""
